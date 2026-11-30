@@ -10,14 +10,46 @@
  * @param {string} rawText 包含 HTML/XML 標籤或實體的原始字串
  * @returns {string} 清洗後的純文字字串
  */
+const HTML_ENTITY_MAP = {
+  '&#39;': "'",
+  '&quot;': '"',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&amp;': '&',
+  '&nbsp;': ' ',
+};
+
+/**
+ * 以字元狀態機剝除 HTML/XML 標籤與註解（避免正則多字元替換繞過風險）
+ */
 function stripTagsAndComments(input) {
-  let text = input;
-  let prev;
-  do {
-    prev = text;
-    text = text.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '');
-  } while (text !== prev);
-  return text.replace(/[<>]/g, '');
+  let out = '';
+  let i = 0;
+  const len = input.length;
+
+  while (i < len) {
+    if (input.startsWith('<!--', i)) {
+      const endComment = input.indexOf('-->', i + 4);
+      if (endComment === -1) break;
+      i = endComment + 3;
+      continue;
+    }
+    if (input[i] === '<') {
+      const endTag = input.indexOf('>', i + 1);
+      if (endTag === -1) {
+        i += 1;
+        continue;
+      }
+      i = endTag + 1;
+      continue;
+    }
+    if (input[i] !== '>') {
+      out += input[i];
+    }
+    i += 1;
+  }
+
+  return out;
 }
 
 export function sanitizeHtmlText(rawText) {
@@ -35,18 +67,15 @@ export function sanitizeHtmlText(rawText) {
       const doc = new DOMParser().parseFromString(text, 'text/html');
       text = doc.body.textContent || '';
     } catch {
-      // 備援方案：若 DOMParser 異常則使用迴圈清洗去除標籤與註解
+      // 備援方案：若 DOMParser 異常則使用狀態機清洗去除標籤與註解
       text = stripTagsAndComments(text);
     }
   } else {
-    // 非瀏覽器環境 (Node.js/SSR) 備用處理
-    text = stripTagsAndComments(text)
-      .replace(/&#39;/g, "'")
-      .replace(/&quot;/g, '"')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&amp;/g, '&')
-      .replace(/&nbsp;/g, ' ');
+    // 非瀏覽器環境 (Node.js/SSR) 備用處理：先剝除標籤，再進行單趟實體映射解碼（避免雙重解碼）
+    text = stripTagsAndComments(text).replace(
+      /&#39;|&quot;|&lt;|&gt;|&amp;|&nbsp;/g,
+      (entity) => HTML_ENTITY_MAP[entity] || entity
+    );
   }
 
   // 2. 正規化多餘連續空白與換行，去除前後空白
