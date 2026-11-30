@@ -34,7 +34,36 @@ function getRawSettingsInternal() {
   }
 }
 
-// ─── 自動背景透明解密 ─────────────────────────────────────────────────────────
+const NON_SENSITIVE_SETTINGS_KEYS = [
+  'language',
+  'provider',
+  'model',
+  'modelType',
+  'ollamaUrl',
+  'ollamaModel',
+  'discoveryMode',
+  'sources',
+  'subscriptions',
+  'chatId',
+  'telegramChatId',
+  'telegramTemplate',
+];
+
+function buildNonSensitiveSettings(sourceObj = {}) {
+  const clean = {};
+  for (const key of NON_SENSITIVE_SETTINGS_KEYS) {
+    if (sourceObj[key] !== undefined) {
+      clean[key] = sourceObj[key];
+    }
+  }
+  return clean;
+}
+
+function writeSettingsToStorage(payload) {
+  localStorage.setItem('cr_settings', JSON.stringify(payload));
+}
+
+// ─── 自動背景透明解密（含舊版明文自動無痛加密遷移） ───────────────────────────
 async function initTransparentDecryption() {
   if (typeof window === 'undefined') return;
   try {
@@ -50,6 +79,32 @@ async function initTransparentDecryption() {
       };
       window.dispatchEvent(new CustomEvent('cr:storage-unlocked'));
       window.dispatchEvent(new CustomEvent('cr:settings-updated'));
+      return;
+    }
+
+    // 若偵測到舊版遺留明文金鑰，自動遷移為裝置透明加密並清除明文
+    if (!raw._encrypted_keys && !raw._transparent_keys) {
+      const legacyKeys = normalizeApiKeys(raw);
+      const hasLegacySecrets =
+        Boolean(raw.apiKey) ||
+        Object.keys(legacyKeys).length > 0 ||
+        Boolean(raw.botToken) ||
+        Boolean(raw.scholarApiKey);
+
+      if (hasLegacySecrets) {
+        const sensitive = {
+          apiKey: legacyKeys[raw.provider || 'groq'] || raw.apiKey || '',
+          apiKeys: legacyKeys,
+          botToken: raw.botToken || '',
+          scholarApiKey: raw.scholarApiKey || '',
+        };
+        const encrypted = await encryptWithDeviceKey(sensitive);
+        sessionDecryptedKeys = sensitive;
+        const cleanBase = buildNonSensitiveSettings(raw);
+        writeSettingsToStorage({ ...cleanBase, _transparent_keys: encrypted });
+        window.dispatchEvent(new CustomEvent('cr:storage-unlocked'));
+        window.dispatchEvent(new CustomEvent('cr:settings-updated'));
+      }
     }
   } catch (err) {
     console.warn('[CafePrism] 自動透明解密失敗:', err);
@@ -61,16 +116,14 @@ export const Storage = {
   getRawSettings: getRawSettingsInternal,
 
   /**
-   * 取得當前金鑰儲存防護模式：
-   * - 'plaintext': 明文存於 LocalStorage
-   * - 'transparent': 裝置透明加密（Web Crypto 非導出金鑰，免密碼）
+   * 取得當前金鑰儲存防護模式（已全面取消明文模式）：
+   * - 'transparent': 裝置透明加密（預設，Web Crypto 非導出金鑰，免密碼）
    * - 'password': 主密碼防護（PBKDF2 加密，需手動解鎖）
    */
   getSecurityMode: () => {
     const raw = Storage.getRawSettings();
     if (raw._encrypted_keys) return 'password';
-    if (raw._transparent_keys) return 'transparent';
-    return 'plaintext';
+    return 'transparent';
   },
 
   hasPasswordProtection: () => {
@@ -83,7 +136,7 @@ export const Storage = {
 
   isUnlocked: () => {
     const mode = Storage.getSecurityMode();
-    if (mode === 'plaintext' || mode === 'transparent') return true;
+    if (mode === 'transparent') return true;
     return Boolean(sessionDecryptedKeys);
   },
 
@@ -96,8 +149,11 @@ export const Storage = {
    */
   setLanguage: (lang) => {
     const raw = getRawSettingsInternal();
-    raw.language = lang;
-    localStorage.setItem('cr_settings', JSON.stringify(raw));
+    const cleanBase = buildNonSensitiveSettings(raw);
+    cleanBase.language = lang;
+    if (raw._encrypted_keys) cleanBase._encrypted_keys = raw._encrypted_keys;
+    if (raw._transparent_keys) cleanBase._transparent_keys = raw._transparent_keys;
+    writeSettingsToStorage(cleanBase);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('cr:settings-updated'));
     }
@@ -172,9 +228,9 @@ export const Storage = {
     await Storage.ensureReady();
     const raw = Storage.getRawSettings();
     const mode = Storage.getSecurityMode();
+    const toSave = buildNonSensitiveSettings(s);
 
     if (mode === 'password') {
-      const toSave = { ...s };
       if (sessionPassword) {
         const sensitive = {
           apiKey: (s.apiKey !== undefined && s.apiKey !== '') ? s.apiKey : (sessionDecryptedKeys?.apiKey || ''),
@@ -182,60 +238,40 @@ export const Storage = {
           botToken: (s.botToken !== undefined && s.botToken !== '') ? s.botToken : (sessionDecryptedKeys?.botToken || ''),
           scholarApiKey: (s.scholarApiKey !== undefined && s.scholarApiKey !== '') ? s.scholarApiKey : (sessionDecryptedKeys?.scholarApiKey || ''),
         };
-        const encrypted = await encryptSensitiveData(sensitive, sessionPassword);
-        toSave._encrypted_keys = encrypted;
+        toSave._encrypted_keys = await encryptSensitiveData(sensitive, sessionPassword);
         sessionDecryptedKeys = sensitive;
       } else {
         toSave._encrypted_keys = raw._encrypted_keys;
       }
-      delete toSave._transparent_keys;
-      delete toSave.apiKey;
-      delete toSave.apiKeys;
-      delete toSave.botToken;
-      delete toSave.scholarApiKey;
-      localStorage.setItem('cr_settings', JSON.stringify(toSave));
-    } else if (mode === 'transparent') {
-      const toSave = { ...s };
-
-      // 檢查傳入物件是否有顯式包含敏感金鑰資訊
-      const hasExplicitKeys =
-        Boolean(s.apiKey) ||
-        Boolean(s.apiKeys && Object.values(s.apiKeys).some(k => typeof k === 'string' && k.trim().length > 0)) ||
-        Boolean(s.botToken) ||
-        Boolean(s.scholarApiKey);
-
-      if (!sessionDecryptedKeys && !hasExplicitKeys && raw._transparent_keys) {
-        // 解密尚未就緒或失敗，且呼叫方未提供新金鑰時，保留既有加密密文，防止空值覆寫
-        toSave._transparent_keys = raw._transparent_keys;
-      } else {
-        const sensitive = {
-          apiKey: (s.apiKey !== undefined && s.apiKey !== '') ? s.apiKey : (sessionDecryptedKeys?.apiKey || ''),
-          apiKeys: (s.apiKeys && Object.keys(s.apiKeys).length > 0) ? s.apiKeys : (sessionDecryptedKeys?.apiKeys || (s.apiKey ? { [s.provider || 'groq']: s.apiKey } : {})),
-          botToken: (s.botToken !== undefined && s.botToken !== '') ? s.botToken : (sessionDecryptedKeys?.botToken || ''),
-          scholarApiKey: (s.scholarApiKey !== undefined && s.scholarApiKey !== '') ? s.scholarApiKey : (sessionDecryptedKeys?.scholarApiKey || ''),
-        };
-        try {
-          const encrypted = await encryptWithDeviceKey(sensitive);
-          toSave._transparent_keys = encrypted;
-          sessionDecryptedKeys = sensitive;
-        } catch (err) {
-          console.error('[CafePrism] 透明加密儲存失敗:', err);
-          if (raw._transparent_keys) toSave._transparent_keys = raw._transparent_keys;
-        }
-      }
-      delete toSave._encrypted_keys;
-      delete toSave.apiKey;
-      delete toSave.apiKeys;
-      delete toSave.botToken;
-      delete toSave.scholarApiKey;
-      localStorage.setItem('cr_settings', JSON.stringify(toSave));
-    } else {
-      // 明文模式，直接儲存
-      const toSave = { ...s };
-      delete toSave._encrypted_keys;
-      delete toSave._transparent_keys;
-      localStorage.setItem('cr_settings', JSON.stringify(toSave));
+      writeSettingsToStorage(toSave);
+      return;
     }
+
+    // 預設與強制使用裝置透明加密模式 (Transparent Encryption)
+    const hasExplicitKeys =
+      Boolean(s.apiKey) ||
+      Boolean(s.apiKeys && Object.values(s.apiKeys).some(k => typeof k === 'string' && k.trim().length > 0)) ||
+      Boolean(s.botToken) ||
+      Boolean(s.scholarApiKey);
+
+    if (!sessionDecryptedKeys && !hasExplicitKeys && raw._transparent_keys) {
+      toSave._transparent_keys = raw._transparent_keys;
+    } else {
+      const sensitive = {
+        apiKey: (s.apiKey !== undefined && s.apiKey !== '') ? s.apiKey : (sessionDecryptedKeys?.apiKey || ''),
+        apiKeys: (s.apiKeys && Object.keys(s.apiKeys).length > 0) ? s.apiKeys : (sessionDecryptedKeys?.apiKeys || (s.apiKey ? { [s.provider || 'groq']: s.apiKey } : {})),
+        botToken: (s.botToken !== undefined && s.botToken !== '') ? s.botToken : (sessionDecryptedKeys?.botToken || ''),
+        scholarApiKey: (s.scholarApiKey !== undefined && s.scholarApiKey !== '') ? s.scholarApiKey : (sessionDecryptedKeys?.scholarApiKey || ''),
+      };
+      try {
+        toSave._transparent_keys = await encryptWithDeviceKey(sensitive);
+        sessionDecryptedKeys = sensitive;
+      } catch (err) {
+        console.error('[CafePrism] 透明加密儲存失敗:', err);
+        if (raw._transparent_keys) toSave._transparent_keys = raw._transparent_keys;
+      }
+    }
+    writeSettingsToStorage(toSave);
   },
 
   unlock: async (password) => {
@@ -283,14 +319,13 @@ export const Storage = {
     sessionDecryptedKeys = sensitive;
 
     const raw = Storage.getRawSettings();
-    const toSave = { ...raw, ...currentSettings, _transparent_keys: encrypted };
-    delete toSave._encrypted_keys;
-    delete toSave.apiKey;
-    delete toSave.apiKeys;
-    delete toSave.botToken;
-    delete toSave.scholarApiKey;
+    const toSave = {
+      ...buildNonSensitiveSettings(raw),
+      ...buildNonSensitiveSettings(currentSettings),
+      _transparent_keys: encrypted,
+    };
 
-    localStorage.setItem('cr_settings', JSON.stringify(toSave));
+    writeSettingsToStorage(toSave);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('cr:storage-protection-changed', { detail: { mode: 'transparent' } }));
       window.dispatchEvent(new CustomEvent('cr:settings-updated'));
@@ -311,14 +346,13 @@ export const Storage = {
     sessionDecryptedKeys = sensitive;
 
     const raw = Storage.getRawSettings();
-    const toSave = { ...raw, ...currentSettings, _encrypted_keys: encrypted };
-    delete toSave._transparent_keys;
-    delete toSave.apiKey;
-    delete toSave.apiKeys;
-    delete toSave.botToken;
-    delete toSave.scholarApiKey;
+    const toSave = {
+      ...buildNonSensitiveSettings(raw),
+      ...buildNonSensitiveSettings(currentSettings),
+      _encrypted_keys: encrypted,
+    };
 
-    localStorage.setItem('cr_settings', JSON.stringify(toSave));
+    writeSettingsToStorage(toSave);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('cr:storage-protection-changed', { detail: { enabled: true, mode: 'password' } }));
       window.dispatchEvent(new CustomEvent('cr:settings-updated'));
@@ -327,25 +361,10 @@ export const Storage = {
   },
 
   /**
-   * 切換回明文模式 (Plaintext)
+   * 停用主密碼時，安全切換至裝置透明加密模式（不回退至明文）
    */
-  disableProtectionToPlaintext: () => {
-    const settings = Storage.getSettings();
-    delete settings._encrypted_keys;
-    delete settings._transparent_keys;
-    // 將金鑰明文寫回 localStorage
-    localStorage.setItem('cr_settings', JSON.stringify(settings));
-
-    sessionPassword = null;
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('cr:storage-protection-changed', { detail: { enabled: false, mode: 'plaintext' } }));
-      window.dispatchEvent(new CustomEvent('cr:settings-updated'));
-    }
-    return true;
-  },
-
-  disablePasswordProtection: () => {
-    return Storage.disableProtectionToPlaintext();
+  disablePasswordProtection: async () => {
+    return Storage.enableTransparentProtection(Storage.getSettings());
   },
 
   changePassword: async (oldPassword, newPassword) => {
@@ -361,8 +380,8 @@ export const Storage = {
     sessionPassword = newPassword;
     sessionDecryptedKeys = decrypted;
 
-    const toSave = { ...raw, _encrypted_keys: encrypted };
-    localStorage.setItem('cr_settings', JSON.stringify(toSave));
+    const toSave = { ...buildNonSensitiveSettings(raw), _encrypted_keys: encrypted };
+    writeSettingsToStorage(toSave);
     return true;
   },
 
@@ -488,10 +507,9 @@ export const Storage = {
     }
 
     const ALLOWED_SETTINGS_KEYS = new Set([
-      'language', 'provider', 'model', 'modelType', 'ollamaUrl', 'ollamaModel',
-      'discoveryMode', 'sources', 'subscriptions', 'telegramChatId',
-      'telegramTemplate', '_encrypted_keys', '_transparent_keys',
-      'apiKey', 'apiKeys', 'botToken', 'scholarApiKey',
+      ...NON_SENSITIVE_SETTINGS_KEYS,
+      '_encrypted_keys',
+      '_transparent_keys',
     ]);
 
     if (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)) {

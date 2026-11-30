@@ -571,15 +571,6 @@ export default function Settings({ onDirtyChange, saveRef, discardRef }) {
     }
   };
 
-  const handleSwitchToPlaintext = () => {
-    if (window.confirm(t.settings.disableProtectionConfirm)) {
-      Storage.disableProtectionToPlaintext();
-      syncSettings();
-      setSecurityMsg(t.settings.plaintextEnabledNotice);
-      setTimeout(() => setSecurityMsg(''), 3500);
-    }
-  };
-
   const handleLock = () => {
     Storage.lock();
     syncSettings();
@@ -685,11 +676,6 @@ export default function Settings({ onDirtyChange, saveRef, discardRef }) {
                   </span>
                 </>
               )}
-              {securityMode === 'plaintext' && (
-                <span className="prism-badge prism-badge-warning">
-                  {t.settings.passwordStatusUnprotected}
-                </span>
-              )}
             </div>
 
             {securityMode === 'password' && isProtected && (
@@ -724,8 +710,8 @@ export default function Settings({ onDirtyChange, saveRef, discardRef }) {
             )}
           </div>
 
-          {/* 3 Modes Option Grid */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
+          {/* 2 Modes Option Grid */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
             {[
               {
                 id: 'transparent',
@@ -733,13 +719,6 @@ export default function Settings({ onDirtyChange, saveRef, discardRef }) {
                 title: t.settings.securityModeTransparent,
                 desc: t.settings.securityModeTransparentDesc,
                 onSelect: handleSwitchToTransparent
-              },
-              {
-                id: 'plaintext',
-                icon: <SettingsIcons.FileText />,
-                title: t.settings.securityModePlaintext,
-                desc: t.settings.securityModePlaintextDesc,
-                onSelect: handleSwitchToPlaintext
               },
               {
                 id: 'password',
