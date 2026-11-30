@@ -1,3 +1,5 @@
+import { sanitizeHtmlText } from './sanitize.js';
+
 // ─── Telegram ────────────────────────────────────────────────────────────────
 export async function sendTelegram(botToken, chatId, text) {
   const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
@@ -54,7 +56,7 @@ export function formatTelegramMessage(cards, language = 'zh', templateOptions = 
 
     // 核心摘要
     if (opts.showSummary && card.summary) {
-      let cleanSummary = card.summary.replace(/<[^>]+>/g, '').trim();
+      let cleanSummary = sanitizeHtmlText(card.summary);
       if (opts.mode === 'compact') {
         const firstSentence = cleanSummary.split(/[。\n.!?]/)[0];
         cleanSummary = (firstSentence ? firstSentence + '。' : cleanSummary.slice(0, 100));

@@ -10,13 +10,22 @@
  * @param {string} rawText 包含 HTML/XML 標籤或實體的原始字串
  * @returns {string} 清洗後的純文字字串
  */
+function stripTagsAndComments(input) {
+  let text = input;
+  let prev;
+  do {
+    prev = text;
+    text = text.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '');
+  } while (text !== prev);
+  return text.replace(/[<>]/g, '');
+}
+
 export function sanitizeHtmlText(rawText) {
   if (!rawText || typeof rawText !== 'string') return '';
 
-  // 1. 去除 HTML/XML 註解 (例如 <!-- SC_OFF -->, <!-- SC_ON -->)
-  let text = rawText.replace(/<!--[\s\S]*?-->/g, '');
+  let text = rawText;
 
-  // 2. 利用瀏覽器原生 DOMParser 提取純文字並自動解碼實體
+  // 1. 利用瀏覽器原生 DOMParser 提取純文字並自動解碼實體
   if (typeof DOMParser !== 'undefined') {
     try {
       // 處理雙重跳脫情況 (例如 &amp;#39; -> &#39;)
@@ -26,13 +35,12 @@ export function sanitizeHtmlText(rawText) {
       const doc = new DOMParser().parseFromString(text, 'text/html');
       text = doc.body.textContent || '';
     } catch {
-      // 備援方案：若 DOMParser 異常則使用正規表達式簡易去除
-      text = text.replace(/<[^>]+>/g, '');
+      // 備援方案：若 DOMParser 異常則使用迴圈清洗去除標籤與註解
+      text = stripTagsAndComments(text);
     }
   } else {
     // 非瀏覽器環境 (Node.js/SSR) 備用處理
-    text = text
-      .replace(/<[^>]+>/g, '')
+    text = stripTagsAndComments(text)
       .replace(/&#39;/g, "'")
       .replace(/&quot;/g, '"')
       .replace(/&lt;/g, '<')
@@ -41,7 +49,7 @@ export function sanitizeHtmlText(rawText) {
       .replace(/&nbsp;/g, ' ');
   }
 
-  // 3. 正規化多餘連續空白與換行，去除前後空白
+  // 2. 正規化多餘連續空白與換行，去除前後空白
   return text.replace(/\s+/g, ' ').trim();
 }
 

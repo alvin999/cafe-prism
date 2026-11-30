@@ -29,12 +29,20 @@ async function fetchFeedContent(url) {
   // 1. 優先使用原生代理通道（Cloudflare Pages Functions / Vite proxy）
   try {
     let proxyPath = null;
-    if (url.includes('news.google.com')) {
-      proxyPath = url.replace('https://news.google.com', '/api-news');
-    } else if (url.includes('sprudge.com')) {
-      proxyPath = url.replace('https://sprudge.com', '/api-sprudge');
-    } else if (url.includes('dailycoffeenews.com')) {
-      proxyPath = url.replace('https://dailycoffeenews.com', '/api-dcn');
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:') {
+        const host = parsed.hostname.toLowerCase();
+        if (host === 'news.google.com') {
+          proxyPath = `/api-news${parsed.pathname}${parsed.search}`;
+        } else if (host === 'sprudge.com' || host === 'www.sprudge.com') {
+          proxyPath = `/api-sprudge${parsed.pathname}${parsed.search}`;
+        } else if (host === 'dailycoffeenews.com' || host === 'www.dailycoffeenews.com') {
+          proxyPath = `/api-dcn${parsed.pathname}${parsed.search}`;
+        }
+      }
+    } catch {
+      proxyPath = null;
     }
 
     if (proxyPath) {
