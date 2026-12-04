@@ -86,6 +86,6 @@ jobs:
           fetch-depth: 0
 
       - name: Scan for leaked secrets
-        uses: trufflesecurity/trufflehog@23255461ddf3958c4d949d89925b03eaf263d838 # main
+        uses: trufflesecurity/trufflehog@85e305900fddb2c124ffb7134556943e841b3751 # main
         with:
           extra_args: --only-verified
