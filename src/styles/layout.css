@@ -226,6 +226,17 @@
   border-bottom: 1px solid var(--prism-border-subtle);
 }
 
+/* Settings Two-Column Section */
+.prism-settings-section {
+  display: grid;
+  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+  gap: 24px 36px;
+  padding-bottom: 36px;
+  margin-bottom: 36px;
+  border-bottom: 1px solid var(--prism-border-subtle);
+  align-items: start;
+}
+
 /* Mobile & Tablet RWD */
 @media (max-width: 860px) {
   .prism-body {
@@ -263,5 +274,10 @@
 
   .prism-content-container {
     padding: 24px 18px;
+  }
+
+  .prism-settings-section {
+    grid-template-columns: 1fr;
+    gap: 16px;
   }
 }

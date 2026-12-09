@@ -85,19 +85,9 @@ const SettingsIcons = {
 /* ─── Two-Column Architectural Section Wrapper ─────────────────────────── */
 function Section({ index, eyebrow, title, description, children }) {
   return (
-    <section
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-        gap: '24px 36px',
-        paddingBottom: '36px',
-        marginBottom: '36px',
-        borderBottom: '1px solid var(--prism-border-subtle)',
-        alignItems: 'start'
-      }}
-    >
+    <section className="prism-settings-section">
       {/* Left Meta Column */}
-      <div style={{ maxWidth: '340px' }}>
+      <div>
         <span className="prism-section-eyebrow">
           {index} // {eyebrow}
         </span>
